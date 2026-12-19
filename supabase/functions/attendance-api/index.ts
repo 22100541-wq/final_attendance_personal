@@ -88,9 +88,31 @@ Deno.serve(async req=>{
      if(f)validateEnrollment(f,settings.rcOptions);
      row={...base,roles:['student'],student_number:f?.studentNumber,data:{...f,profileCompleted:false,firstMajorId:'undecided',secondMajorId:'none'}};
     }
-    const created=await db.from('att_profiles').insert(row).select('*').single();
+    let created=await db.from('att_profiles').insert(row).select('*').single();
+    if(created.error?.code==='23505'&&'student_number' in row&&row.student_number){
+     const number=row.student_number;
+     const prior=check(await db.from('att_profiles').select('id,email,roles,firebase_uid,email_verified,account_status').eq('student_number',number).maybeSingle());
+     if(prior&&prior.email.toLowerCase()!==email){
+      // Keep the new student incomplete until they supply their own unique number.
+      created=await db.from('att_profiles').insert({...row,student_number:null,data:{...row.data,studentNumber:''}}).select('*').single();
+     }else if(prior&&prior.firebase_uid!==uid&&prior.firebase_uid&&prior.email_verified&&
+       email===number+'@handong.ac.kr'&&prior.roles.length===1&&prior.roles[0]==='student'&&prior.account_status==='활성'){
+      const auth=firebaseAuth();
+      const old=await auth.getUser(prior.firebase_uid).catch(e=>{
+       if(e.code==='auth/user-not-found')return null;
+       throw Error('기존 계정을 확인하지 못했습니다. 잠시 후 다시 시도해 주세요.');
+      });
+      if(!old){
+       const current=await auth.getUser(uid);
+       must(!current.disabled&&current.emailVerified&&current.email?.toLowerCase()===email,'학교 이메일 인증을 확인하세요.');
+       created=await db.from('att_profiles').update({firebase_uid:uid}).eq('id',prior.id)
+        .eq('firebase_uid',prior.firebase_uid).eq('student_number',number).eq('email',prior.email)
+        .eq('email_verified',true).eq('account_status','활성').eq('roles','{student}').select('*').single();
+      }
+     }
+    }
     raw=created.data||check(await db.from('att_profiles').select('*').eq('firebase_uid',uid).maybeSingle());
-    must(raw,'기존 계정 연결 또는 학번 중복 여부를 관리자에게 확인해 주세요.');
+    must(raw,created.error?.code==='23505'?'이미 등록된 계정입니다. 기존 계정으로 로그인하거나 관리자에게 연결을 요청해 주세요.':'가입 정보를 불러오지 못했습니다. 잠시 후 다시 시도해 주세요.');
    }
    must(raw,'로그인 후 다시 시도해 주세요.');
    if(raw.email.toLowerCase()!==email){
@@ -240,7 +262,9 @@ Deno.serve(async req=>{
    validateProfile(args,{settings,majors:ms,professors});
    if(me.profileCompleted)must(args.studentNumber===me.studentNumber,'학번 변경은 관리자 확인이 필요합니다.');
    const data=safeProfile(args,ms);
-   check(await db.from('att_profiles').update({name:data.name,student_number:data.studentNumber,data:{...raw.data,...data,profileCompleted:true,profileCompletedAt:raw.data.profileCompletedAt||new Date().toISOString(),updatedAt:new Date().toISOString()}}).eq('id',me.id));
+   const saved=await db.from('att_profiles').update({name:data.name,student_number:data.studentNumber,data:{...raw.data,...data,profileCompleted:true,profileCompletedAt:raw.data.profileCompletedAt||new Date().toISOString(),updatedAt:new Date().toISOString()}}).eq('id',me.id);
+   must(saved.error?.code!=='23505','이미 등록된 학번입니다. 학번을 확인하거나 기존 계정으로 로그인해 주세요.');
+   check(saved);
    await audit('학생 기본 정보·팀교수 수정');return reply({ok:true});
   }
   if(action==='studentNumberRequest'){
