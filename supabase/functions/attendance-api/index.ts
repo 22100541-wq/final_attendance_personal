@@ -24,11 +24,12 @@ async function sendMail(to:string,subject:string,text:string,id:string){
  must(q.ok,'이메일 발송에 실패했습니다.');
 }
 Deno.serve(async req=>{
- const origin=env('APP_ORIGIN'),headers={'Access-Control-Allow-Origin':origin,'Access-Control-Allow-Headers':'authorization,apikey,x-client-info,content-type,x-cron-secret','Access-Control-Allow-Methods':'POST,OPTIONS','Content-Type':'application/json; charset=utf-8','Vary':'Origin'};
+ const requestedOrigin=req.headers.get('origin');
+ const origin=requestedOrigin==='https://final-attendance-personal.vercel.app'?requestedOrigin:env('APP_ORIGIN'),headers={'Access-Control-Allow-Origin':origin,'Access-Control-Allow-Headers':'authorization,apikey,x-client-info,content-type,x-cron-secret','Access-Control-Allow-Methods':'POST,OPTIONS','Content-Type':'application/json; charset=utf-8','Vary':'Origin'};
  const reply=(d:unknown,status=200)=>new Response(JSON.stringify(d),{status,headers});
  if(req.method==='OPTIONS')return new Response(null,{headers});
  if(req.method!=='POST')return reply({error:'허용되지 않는 요청입니다.'},405);
- if(req.headers.get('origin')&&req.headers.get('origin')!==origin)return reply({error:'허용되지 않은 출처입니다.'},403);
+ if(requestedOrigin&&requestedOrigin!==origin)return reply({error:'허용되지 않은 출처입니다.'},403);
  const db=createClient(env('SUPABASE_URL'),env('SUPABASE_SERVICE_ROLE_KEY')),runtime={PDFLib,fontkit},generated:string[]=[];
  try{
   const text=await req.text();must(new TextEncoder().encode(text).length<=2500000,'요청 크기가 너무 큽니다.');
